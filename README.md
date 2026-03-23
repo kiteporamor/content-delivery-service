@@ -13,7 +13,7 @@ gcc -O2 -Wall -Wextra main.c -o content-delivery-service
 
 ## Использование
 
-- Открыть в браузере: http://127.0.0.1:8080/
+- Открыть в браузере или
 
 ```bash
 curl -I http://127.0.0.1:8080/a.txt
