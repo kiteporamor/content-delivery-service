@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Content Delivery Service</title>
+  <meta name="description" content="Быстрый сервер статического контента на C: epoll, sendfile, multi-worker.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-0: #0f172a;
+      --bg-1: #10243d;
+      --bg-2: #1d3557;
+      --accent-a: #f59e0b;
+      --accent-b: #22c55e;
+      --accent-c: #38bdf8;
+      --text-main: #f8fafc;
+      --text-muted: #dbeafe;
+      --card-bg: rgba(15, 23, 42, 0.62);
+      --card-border: rgba(148, 163, 184, 0.24);
+      --shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+    }
+
+    body {
+      font-family: "Manrope", "Segoe UI", sans-serif;
+      color: var(--text-main);
+      background:
+        radial-gradient(900px 500px at 10% 0%, rgba(56, 189, 248, 0.25), transparent 60%),
+        radial-gradient(700px 500px at 95% 10%, rgba(245, 158, 11, 0.2), transparent 55%),
+        linear-gradient(150deg, var(--bg-0) 0%, var(--bg-1) 45%, var(--bg-2) 100%);
+      overflow-x: hidden;
+    }
+
+    .noise {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.08;
+      background-image: radial-gradient(#ffffff 0.6px, transparent 0.6px);
+      background-size: 4px 4px;
+      mix-blend-mode: overlay;
+    }
+
+    .orb {
+      position: fixed;
+      border-radius: 999px;
+      filter: blur(36px);
+      opacity: 0.55;
+      pointer-events: none;
+      animation: drift 12s ease-in-out infinite;
+    }
+
+    .orb.a {
+      width: 220px;
+      height: 220px;
+      background: var(--accent-a);
+      left: -50px;
+      top: 10%;
+    }
+
+    .orb.b {
+      width: 180px;
+      height: 180px;
+      background: var(--accent-b);
+      right: -40px;
+      top: 45%;
+      animation-delay: -3s;
+    }
+
+    .orb.c {
+      width: 140px;
+      height: 140px;
+      background: var(--accent-c);
+      right: 20%;
+      bottom: -30px;
+      animation-delay: -6s;
+    }
+
+    .wrap {
+      width: min(1024px, 100% - 2rem);
+      margin-inline: auto;
+      padding: 2rem 0 3rem;
+      position: relative;
+      z-index: 1;
+    }
+
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 1rem;
+      margin-bottom: 2.4rem;
+      animation: rise 700ms ease both;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      font-family: "Space Grotesk", "Trebuchet MS", sans-serif;
+      font-size: 0.95rem;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    .brand-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: linear-gradient(140deg, var(--accent-c), var(--accent-b));
+      box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.15);
+    }
+
+    .badge {
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(15, 23, 42, 0.35);
+      color: #c7eaff;
+      padding: 0.4rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      letter-spacing: 0.02em;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1.2fr 1fr;
+      gap: 1rem;
+      align-items: stretch;
+    }
+
+    .card {
+      border: 1px solid var(--card-border);
+      background: var(--card-bg);
+      backdrop-filter: blur(10px);
+      border-radius: 22px;
+      box-shadow: var(--shadow);
+      padding: 1.4rem;
+      animation: rise 800ms ease both;
+    }
+
+    .headline {
+      font-family: "Space Grotesk", "Trebuchet MS", sans-serif;
+      font-size: clamp(1.8rem, 4.6vw, 3.4rem);
+      line-height: 1.06;
+      margin: 0 0 1rem;
+      letter-spacing: -0.02em;
+    }
+
+    .headline span {
+      color: #a7f3d0;
+      text-shadow: 0 0 20px rgba(34, 197, 94, 0.35);
+    }
+
+    .lead {
+      margin: 0;
+      color: var(--text-muted);
+      line-height: 1.6;
+      max-width: 55ch;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      margin-top: 1.3rem;
+    }
+
+    .chip {
+      border-radius: 999px;
+      padding: 0.45rem 0.8rem;
+      border: 1px solid rgba(248, 250, 252, 0.2);
+      background: rgba(15, 23, 42, 0.35);
+      color: #e2e8f0;
+      font-size: 0.86rem;
+    }
+
+    .panel {
+      display: grid;
+      gap: 0.7rem;
+      animation-delay: 130ms;
+    }
+
+    .stat {
+      border-radius: 14px;
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      background: rgba(15, 23, 42, 0.5);
+      padding: 0.8rem 0.95rem;
+    }
+
+    .stat strong {
+      display: block;
+      font-size: 1rem;
+      color: #fef9c3;
+      margin-bottom: 0.2rem;
+      font-family: "Space Grotesk", "Trebuchet MS", sans-serif;
+    }
+
+    .stat span {
+      color: #cbd5e1;
+      font-size: 0.9rem;
+    }
+
+    .section {
+      margin-top: 1rem;
+      animation: rise 900ms ease both;
+      animation-delay: 220ms;
+    }
+
+    .section h2 {
+      margin: 0 0 0.75rem;
+      font-size: 1.05rem;
+      color: #dbeafe;
+      letter-spacing: 0.01em;
+      font-family: "Space Grotesk", "Trebuchet MS", sans-serif;
+    }
+
+    .cmd {
+      margin: 0;
+      border-radius: 14px;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      background: rgba(2, 6, 23, 0.8);
+      color: #e2e8f0;
+      padding: 0.85rem 0.95rem;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+
+    .footer {
+      margin-top: 1rem;
+      color: #bfdbfe;
+      font-size: 0.86rem;
+      text-align: center;
+      opacity: 0.85;
+      animation: rise 900ms ease both;
+      animation-delay: 300ms;
+    }
+
+    @keyframes rise {
+      from {
+        opacity: 0;
+        transform: translateY(14px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes drift {
+      0%,
+      100% {
+        transform: translateY(0) translateX(0);
+      }
+      50% {
+        transform: translateY(-12px) translateX(10px);
+      }
+    }
+
+    @media (max-width: 860px) {
+      .hero {
+        grid-template-columns: 1fr;
+      }
+
+      .wrap {
+        width: min(960px, 100% - 1.25rem);
+        padding-top: 1.2rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="noise" aria-hidden="true"></div>
+  <div class="orb a" aria-hidden="true"></div>
+  <div class="orb b" aria-hidden="true"></div>
+  <div class="orb c" aria-hidden="true"></div>
+
+  <main class="wrap">
+    <header class="top">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        Content Delivery Service
+      </div>
+      <span class="badge">sendfile</span>
+    </header>
+
+    <section class="hero">
+      <article class="card">
+        <h1 class="headline">Static content, <span>served fast</span>.</h1>
+        <p class="lead">
+          Сервер запущен и готов отдавать файлы.
+        </p>
+        <div class="actions" aria-label="Ключевые технологии">
+          <span class="chip">Не блокирующие сокеты</span>
+          <span class="chip">Многопроцессорность</span>
+          <span class="chip">epoll+prefork</span>
+        </div>
+      </article>
+
+      <aside class="card panel">
+        <div class="stat">
+          <strong>Эндпоинт</strong>
+          <span>http://127.0.0.1:8080/</span>
+        </div>
+        <div class="stat">
+          <strong>Путь по умолчанию</strong>
+          <span>/ -> /www/index.html</span>
+        </div>
+        <div class="stat">
+          <strong>Поддерживаемые методы</strong>
+          <span>GET, HEAD</span>
+        </div>
+      </aside>
+    </section>
+
+    <section class="card section" aria-labelledby="usage-title">
+      <h2 id="usage-title">Быстрая проверка</h2>
+      <pre class="cmd">curl -i http://127.0.0.1:8080/
+curl -I http://127.0.0.1:8080/</pre>
+    </section>
+
+    <p class="footer">Если вы видите эту страницу, значит сервер работает корректно.</p>
+  </main>
+</body>
+</html>
